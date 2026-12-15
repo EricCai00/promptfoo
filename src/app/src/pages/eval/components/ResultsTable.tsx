@@ -39,7 +39,6 @@ import {
   type ProviderOptions,
   type Vars,
 } from '@promptfoo/types';
-import { EVAL_TABLE_MAX_PAGE_SIZE } from '@promptfoo/types/evalConstants';
 import { isEvaluationIdentityFilter } from '@promptfoo/util/evaluationIdentity';
 import invariant from '@promptfoo/util/invariant';
 import { getActualPrompt } from '@promptfoo/util/providerResponse';
@@ -60,7 +59,13 @@ import { useFilterMode } from './FilterModeProvider';
 import { ProviderDisplay } from './ProviderDisplay';
 import { type ProviderDef } from './providerConfig';
 import ResultsGallery from './ResultsGallery';
-import { isFilterApplied, useResultsViewSettingsStore, useTableStore } from './store';
+import {
+  getSavedResultsPagination,
+  isFilterApplied,
+  RESULTS_PAGE_SIZES,
+  useResultsViewSettingsStore,
+  useTableStore,
+} from './store';
 import TruncatedText from './TruncatedText';
 import { useHeaderCollapse } from './useHeaderCollapse';
 import VariableMarkdownCell from './VariableMarkdownCell';
@@ -85,10 +90,6 @@ import {
   setEvalDetailsHash,
   useEvalDetailsHash,
 } from './utils';
-
-const PAGE_SIZE_OPTIONS = [10, 50, 100, 500, 1000].filter(
-  (size) => size <= EVAL_TABLE_MAX_PAGE_SIZE,
-);
 
 function StorageRefAudioPlayer({ data, format = 'mp3' }: { data: string; format?: string }) {
   const audioUrl = isMediaRef(data)
@@ -1628,10 +1629,17 @@ function ResultsTable({
     filteredResultsCount,
     fetchEvalData,
     isFetching,
+    isStreaming,
     filters,
   } = useTableStore();
-  const { inComparisonMode, comparisonEvalIds, renderMarkdown, stickyHeader, setStickyHeader } =
-    useResultsViewSettingsStore();
+  const {
+    inComparisonMode,
+    comparisonEvalIds,
+    renderMarkdown,
+    stickyHeader,
+    setStickyHeader,
+    setResultPagination,
+  } = useResultsViewSettingsStore();
   const { setFilterMode } = useFilterMode();
 
   const { showToast } = useToast();
@@ -1652,12 +1660,7 @@ function ResultsTable({
 
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
   const [lightboxImage, setLightboxImage] = React.useState<string | null>(null);
-  const [pagination, setPagination] = React.useState<{ pageIndex: number; pageSize: number }>({
-    pageIndex: 0,
-    // Eval's initial table request always uses a limit of 50, even when the
-    // previous eval's count is still visible while switching evaluations.
-    pageSize: 50,
-  });
+  const [pagination, setPagination] = React.useState(() => getSavedResultsPagination(evalId));
 
   // Persist column sizing state to prevent header resize flicker during pagination.
   // Without this, column widths reset when columns memo recalculates (due to deps like passRates changing).
@@ -1667,11 +1670,14 @@ function ResultsTable({
   // Ratings can change the number of matching rows. Keep the current page and
   // page size unless that page no longer exists.
   React.useEffect(() => {
+    if (isFetching || isStreaming) {
+      return;
+    }
     setPagination((prev) => {
       const lastPageIndex = Math.max(0, Math.ceil(filteredResultsCount / prev.pageSize) - 1);
       return prev.pageIndex > lastPageIndex ? { ...prev, pageIndex: lastPageIndex } : prev;
     });
-  }, [filteredResultsCount]);
+  }, [filteredResultsCount, isFetching, isStreaming]);
 
   const toggleLightbox = (url?: string) => {
     setLightboxImage(url || null);
@@ -1896,22 +1902,21 @@ function ResultsTable({
     clearRowDeepLink();
     // Use functional update to avoid stale closure over pagination state
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-  }, [clearRowDeepLink, failureFilter, filterMode, debouncedSearchText, appliedFiltersString]);
-
-  // Add a ref to track the current evalId to compare with new values
-  const previousEvalIdRef = useRef<string | null>(null);
-
-  // Reset pagination when evalId changes. Do not mark previousEvalIdRef here to
-  // allow the fetch effect to skip the first fetch after an eval switch.
-  React.useEffect(() => {
-    if (evalId !== previousEvalIdRef.current) {
-      // Use functional update to avoid stale closure over pagination state
-      setPagination((prev) => ({ pageIndex: 0, pageSize: prev.pageSize }));
-
-      // Don't fetch here - the parent component (Eval.tsx) is responsible
-      // for the initial data load when changing evalId
+    if (evalId) {
+      setResultPagination(evalId, { pageIndex: 0, pageSize: pagination.pageSize });
     }
-  }, [evalId]);
+  }, [
+    clearRowDeepLink,
+    failureFilter,
+    filterMode,
+    debouncedSearchText,
+    appliedFiltersString,
+    evalId,
+    pagination.pageSize,
+    setResultPagination,
+  ]);
+
+  const previousEvalIdRef = useRef<string | null>(null);
 
   // Only fetch data when pagination or filters change, but not when evalId changes
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentional
@@ -1920,9 +1925,8 @@ function ResultsTable({
       return;
     }
 
-    // Skip fetching if this is the first render for a new evalId
-    // Data should already be loaded by Eval.tsx
-    if (pagination.pageIndex === 0 && evalId !== previousEvalIdRef.current) {
+    // Eval loads the saved page before rendering the results.
+    if (evalId !== previousEvalIdRef.current) {
       previousEvalIdRef.current = evalId;
       return;
     }
@@ -2445,6 +2449,15 @@ function ResultsTable({
 
   const [customMetricsDialogOpen, setCustomMetricsDialogOpen] = React.useState(false);
 
+  const goToPage = (pageIndex: number, pageSize = pagination.pageSize) => {
+    const next = { pageIndex, pageSize };
+    clearRowDeepLink();
+    setPagination(next);
+    if (evalId) {
+      setResultPagination(evalId, next);
+    }
+  };
+
   return (
     // NOTE: It's important that the JSX Fragment is the top-level element within the DOM tree
     // of this component. This ensures that the pagination footer is always pinned to the bottom
@@ -2590,12 +2603,7 @@ function ResultsTable({
             <Select
               value={String(filteredResultsCount <= 10 ? 10 : pagination.pageSize)}
               onValueChange={(value) => {
-                clearRowDeepLink();
-                setPagination((prev) => ({
-                  ...prev,
-                  pageIndex: 0,
-                  pageSize: Number(value),
-                }));
+                goToPage(0, Number(value));
                 window.scrollTo(0, 0);
               }}
               disabled={filteredResultsCount <= 10}
@@ -2604,11 +2612,11 @@ function ResultsTable({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PAGE_SIZE_OPTIONS.map((size, idx) => (
+                {RESULTS_PAGE_SIZES.map((size, idx) => (
                   <SelectItem
                     key={size}
                     value={String(size)}
-                    disabled={filteredResultsCount <= (PAGE_SIZE_OPTIONS[idx - 1] ?? 0)}
+                    disabled={filteredResultsCount <= (RESULTS_PAGE_SIZES[idx - 1] ?? 0)}
                   >
                     {size}
                   </SelectItem>
@@ -2630,11 +2638,7 @@ function ResultsTable({
               onChange={(v) => {
                 const page = v === undefined ? null : v - 1;
                 if (page !== null && page >= 0 && page < pageCount) {
-                  setPagination((prev) => ({
-                    ...prev,
-                    pageIndex: Math.min(Math.max(page, 0), pageCount - 1),
-                  }));
-                  clearRowDeepLink();
+                  goToPage(page);
                 }
               }}
               className="w-[60px] h-8 text-center"
@@ -2653,11 +2657,7 @@ function ResultsTable({
               className="rounded-r-none"
               aria-label="Previous page"
               onClick={() => {
-                setPagination((prev) => ({
-                  ...prev,
-                  pageIndex: Math.max(prev.pageIndex - 1, 0),
-                }));
-                clearRowDeepLink();
+                goToPage(pagination.pageIndex - 1);
                 window.scrollTo(0, 0);
               }}
               disabled={reactTable.getState().pagination.pageIndex === 0}
@@ -2670,11 +2670,7 @@ function ResultsTable({
               className="rounded-l-none -ml-px"
               aria-label="Next page"
               onClick={() => {
-                setPagination((prev) => ({
-                  ...prev,
-                  pageIndex: Math.min(prev.pageIndex + 1, pageCount - 1),
-                }));
-                clearRowDeepLink();
+                goToPage(pagination.pageIndex + 1);
                 window.scrollTo(0, 0);
               }}
               disabled={reactTable.getState().pagination.pageIndex + 1 >= pageCount}

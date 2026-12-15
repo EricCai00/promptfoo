@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 
 import { page } from 'vitest/browser';
 import App from './App';
 import { useFilterMode } from './pages/eval/components/FilterModeProvider';
+import { useResultsViewSettingsStore } from './pages/eval/components/store';
 import { useSetupState } from './pages/redteam/setup/hooks/useSetupState';
 import { createAppRoutes } from './routes';
 import useApiConfig from './stores/apiConfig';
@@ -92,6 +93,7 @@ afterEach(() => {
   cleanup();
   history.replaceState(original.state, '', original.href);
   useApiConfig.setState(useApiConfig.getInitialState());
+  useResultsViewSettingsStore.setState(useResultsViewSettingsStore.getInitialState(), true);
   useUserStore.setState(useUserStore.getInitialState());
   vi.restoreAllMocks();
 });
@@ -205,6 +207,17 @@ it('opens the enabled launcher outside the shell while stale dashboard links sti
   await act(() => router.navigate(-1));
   await expect.element(heading('Evaluation History')).toBeVisible();
   router.dispose();
+});
+
+it('reopens the previous gallery from home without changing the Latest Eval route', async () => {
+  useResultsViewSettingsStore.setState({
+    resultsViewMode: 'gallery',
+    lastViewedEvalId: 'previous',
+  });
+  visit('/', '/eval');
+  await expectPage('/eval/previous', 'Eval previous (all)');
+  history.back();
+  await expectPage('/eval', 'Latest eval (all)');
 });
 
 it.each([

@@ -142,10 +142,30 @@ it('shows the loading notice until the pinned table arrives', async () => {
   expectResults('first', 'Fetched');
 });
 
+it('requests the saved page before opening the evaluation', async () => {
+  const preferences = useResultsViewSettingsStore.getState();
+  preferences.setResultPagination('first', { pageIndex: 2, pageSize: 10 });
+  await visit();
+  expectResults('first');
+  expect(Object.fromEntries(table.mock.calls[0][1].searchParams)).toMatchObject({
+    offset: '20',
+    limit: '10',
+  });
+  expect(useResultsViewSettingsStore.getState().lastViewedEvalId).toBe('first');
+});
+
 it('reports a missing pinned evaluation', async () => {
   table.mockResolvedValueOnce(Response.json({}, { status: 404 }));
   await visit();
   expect(screen.getByText('404 Eval not found')).toBeVisible();
+});
+
+it('opens the latest evaluation if the gallery remembered by the homepage is gone', async () => {
+  await visit('/eval');
+  table.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  await act(() => router.navigate('/eval/missing', { state: { resumeGalleryEvalId: 'missing' } }));
+  expect(url()).toBe('/eval');
+  expectResults('first');
 });
 
 it('uses the last requested evaluation when both responses arrive after navigation', async () => {

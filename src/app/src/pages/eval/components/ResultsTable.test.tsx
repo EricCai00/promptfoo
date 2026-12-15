@@ -511,6 +511,29 @@ describe('row navigation', () => {
     expect(Math.max(...sizes)).toBe(EVAL_TABLE_MAX_PAGE_SIZE);
   });
 
+  it('remembers the page and page size where a gallery placeholder was added', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderTable(table, { viewMode: 'gallery' });
+    await user.click(screen.getByLabelText('Results per page'));
+    await user.click(screen.getByRole('option', { name: '10' }));
+    await next();
+    await waitFor(() => expect(store.getState().isFetching).toBe(false));
+    await user.click(screen.getByRole('button', { name: /^Move result/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Add placeholder to the right' }));
+    expect(screen.getByTestId('gallery-placeholder')).toBeVisible();
+
+    const saved = localStorage.getItem('eval-settings')!;
+    unmount();
+    settings.setState(settings.getInitialState(), true);
+    localStorage.setItem('eval-settings', saved);
+    await settings.persist.rehydrate();
+
+    renderTable(table, { viewMode: 'gallery' });
+    expect(screen.getByLabelText('Results per page')).toHaveTextContent('10');
+    expect(screen.getByLabelText('Go to page')).toHaveValue(2);
+    expect(screen.getByTestId('gallery-placeholder')).toBeVisible();
+  });
+
   it('keeps the initial limit on a larger result set and clamps the last page only when it disappears', async () => {
     const user = userEvent.setup();
     const loaded = () => waitFor(() => expect(store.getState().isFetching).toBe(false));

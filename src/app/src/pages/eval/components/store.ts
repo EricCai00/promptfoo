@@ -8,6 +8,7 @@ import {
   makeDefaultPolicyName,
   makeInlinePolicyId,
 } from '@promptfoo/redteam/plugins/policy/utils';
+import { EVAL_TABLE_MAX_PAGE_SIZE } from '@promptfoo/types/evalConstants';
 import { create } from 'zustand';
 import { persist, subscribeWithSelector } from 'zustand/middleware';
 import logger from '../../../../../logger';
@@ -405,9 +406,24 @@ interface TableState {
 
 type GalleryColumns = 'auto' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8';
 
+interface ResultsPagination {
+  pageIndex: number;
+  pageSize: number;
+}
+
+export const RESULTS_PAGE_SIZES = [10, 50, 100, 500, 1000].filter(
+  (size) => size <= EVAL_TABLE_MAX_PAGE_SIZE,
+);
+const DEFAULT_RESULTS_PAGINATION: ResultsPagination = { pageIndex: 0, pageSize: 50 };
+const RESULTS_SETTINGS_STORAGE_KEY = 'eval-settings';
+
 interface SettingsState {
   resultsViewMode: 'table' | 'gallery';
   setResultsViewMode: (resultsViewMode: 'table' | 'gallery') => void;
+  lastViewedEvalId: string | null;
+  setLastViewedEvalId: (evalId: string) => void;
+  resultPaginationByEval: Record<string, ResultsPagination>;
+  setResultPagination: (evalId: string, pagination: ResultsPagination) => void;
   galleryColumns: GalleryColumns;
   setGalleryColumns: (galleryColumns: GalleryColumns) => void;
   galleryFields: string[];
@@ -470,9 +486,24 @@ interface SettingsState {
 
 export const useResultsViewSettingsStore = create<SettingsState>()(
   persist(
-    (set, _get) => ({
+    (set, get) => ({
       resultsViewMode: 'table',
       setResultsViewMode: (resultsViewMode) => set({ resultsViewMode }),
+      lastViewedEvalId: null,
+      setLastViewedEvalId: (lastViewedEvalId) => {
+        if (get().lastViewedEvalId !== lastViewedEvalId) {
+          set({ lastViewedEvalId });
+        }
+      },
+      resultPaginationByEval: {},
+      setResultPagination: (evalId, pagination) => {
+        const saved = get().resultPaginationByEval[evalId];
+        if (saved?.pageIndex !== pagination.pageIndex || saved.pageSize !== pagination.pageSize) {
+          set((state) => ({
+            resultPaginationByEval: { ...state.resultPaginationByEval, [evalId]: pagination },
+          }));
+        }
+      },
       galleryColumns: 'auto',
       setGalleryColumns: (galleryColumns) => set({ galleryColumns }),
       galleryFields: ['providerLabel', 'description', 'status'],
@@ -554,8 +585,19 @@ export const useResultsViewSettingsStore = create<SettingsState>()(
         set((state) => ({ showCharts: !(state.showCharts ?? defaultShowCharts) })),
     }),
     {
-      name: 'eval-settings',
-      version: 3,
+      name: RESULTS_SETTINGS_STORAGE_KEY,
+      version: 4,
+      partialize: ({
+        inComparisonMode: _comparisonMode,
+        comparisonEvalIds: _comparisonIds,
+        ...state
+      }) => state,
+      merge: (persistedState, currentState) => ({
+        ...currentState,
+        ...(persistedState as Partial<SettingsState>),
+        inComparisonMode: currentState.inComparisonMode,
+        comparisonEvalIds: currentState.comparisonEvalIds,
+      }),
       migrate: (persistedState, version) => {
         const state = persistedState as Record<string, unknown>;
         if (version < 2) {
@@ -580,11 +622,58 @@ export const useResultsViewSettingsStore = create<SettingsState>()(
           state.galleryDefaultSort = last ? { ...last, valueOrders: orders, cardOrder: [] } : null;
           state.resultFiltersByEval = {};
         }
+        if (version < 4) {
+          const galleries = (state.gallerySortByEval ?? {}) as Record<string, GallerySortSettings>;
+          const savedLayout = Object.entries(galleries)
+            .reverse()
+            .find(
+              ([id, gallery]) =>
+                id !== 'preview' &&
+                gallery.cardOrder?.some((key) => key.startsWith('placeholder:')),
+            );
+          state.lastViewedEvalId = savedLayout?.[0] ?? null;
+        }
         return state as typeof persistedState;
       },
     },
   ),
 );
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (
+      event.key === RESULTS_SETTINGS_STORAGE_KEY &&
+      event.storageArea === window.localStorage &&
+      event.newValue !== null
+    ) {
+      void useResultsViewSettingsStore.persist.rehydrate();
+    }
+  });
+}
+
+export function getSavedResultsPagination(evalId: string | null): ResultsPagination {
+  if (!evalId) {
+    return DEFAULT_RESULTS_PAGINATION;
+  }
+  const { resultPaginationByEval, gallerySortByEval } = useResultsViewSettingsStore.getState();
+  const saved = resultPaginationByEval[evalId];
+  if (saved) {
+    return saved;
+  }
+
+  // Older layouts recorded pagination only in the placeholder IDs.
+  for (const key of gallerySortByEval[evalId]?.cardOrder ?? []) {
+    const match = /^placeholder:(\d+):(\d+):/.exec(key);
+    if (match) {
+      const pageIndex = Number(match[1]);
+      const pageSize = Number(match[2]);
+      if (RESULTS_PAGE_SIZES.includes(pageSize) && Number.isSafeInteger(pageIndex * pageSize)) {
+        return { pageIndex, pageSize };
+      }
+    }
+  }
+  return DEFAULT_RESULTS_PAGINATION;
+}
 
 export function isFilterApplied(filter: Partial<ResultsFilter>): boolean {
   if (
@@ -667,8 +756,8 @@ export const useTableStore = create<TableState>()(
 
     fetchEvalData: async (id: string, options: FetchEvalOptions = {}) => {
       const {
-        pageIndex = 0,
-        pageSize = 50,
+        pageIndex = DEFAULT_RESULTS_PAGINATION.pageIndex,
+        pageSize = DEFAULT_RESULTS_PAGINATION.pageSize,
         // Default to current store value to keep initial load consistent with UI state
         filterMode = get().filterMode,
         searchText = '',

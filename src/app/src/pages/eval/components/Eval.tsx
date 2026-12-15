@@ -14,6 +14,7 @@ import { io as SocketIOClient } from 'socket.io-client';
 import EmptyState from './EmptyState';
 import ResultsView from './ResultsView';
 import {
+  getSavedResultsPagination,
   isFilterApplied,
   ResultsFilter,
   useResultsViewSettingsStore,
@@ -67,6 +68,8 @@ function displayedEvalWasDeleted(
 export default function Eval({ fetchId }: EvalOptions) {
   const navigate = useNavigate();
   const location = useLocation();
+  const resumeGalleryEvalId = location.state?.resumeGalleryEvalId;
+  const loadLatest = location.state?.loadLatest === true;
   const { apiBaseUrl } = useApiConfig();
   const { showToast } = useToast();
 
@@ -141,7 +144,8 @@ export default function Eval({ fetchId }: EvalOptions) {
             return false;
           }
           const preferences = useResultsViewSettingsStore.getState();
-          const savedFilters = params.has('filter')
+          const hasUrlFilters = params.has('filter');
+          const savedFilters = hasUrlFilters
             ? fromUrl
             : (preferences.resultFiltersByEval[id] ?? []);
           isHydratingFiltersRef.current = true;
@@ -153,10 +157,12 @@ export default function Eval({ fetchId }: EvalOptions) {
               .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))
               .forEach((filter) => state.addFilter(filter));
             hydratedFiltersEvalRef.current = id;
-            preferences.setResultFilters(
-              id,
-              Object.values(useTableStore.getState().filters.values),
-            );
+            if (hasUrlFilters) {
+              preferences.setResultFilters(
+                id,
+                Object.values(useTableStore.getState().filters.values),
+              );
+            }
           } finally {
             isHydratingFiltersRef.current = false;
           }
@@ -167,6 +173,7 @@ export default function Eval({ fetchId }: EvalOptions) {
           isBackgroundUpdate && activeEvalQuery?.evalId === id
             ? activeEvalQuery.options
             : {
+                ...getSavedResultsPagination(id),
                 filterMode,
                 filters: Object.values(filters.values).filter(isFilterApplied),
               };
@@ -182,6 +189,9 @@ export default function Eval({ fetchId }: EvalOptions) {
             setFailed(true);
           }
           return false;
+        }
+        if (useTableStore.getState().evalId === id) {
+          useResultsViewSettingsStore.getState().setLastViewedEvalId(id);
         }
         return true;
       } catch (error) {
@@ -411,23 +421,33 @@ export default function Eval({ fetchId }: EvalOptions) {
       return;
     }
 
+    let active = true;
     if (fetchId) {
       logger.debug('[Eval] Fetching eval by id', { fetchId });
       const run = async () => {
         const success = await loadEvalById(fetchId);
+        if (!active) {
+          return;
+        }
         if (success) {
           setDefaultEvalId(fetchId);
           // Load other recent eval runs
           fetchRecentFileEvals({ reportFailure: false });
           // Note: setLoaded(true) is handled by the useEffect that watches for table updates
+        } else if (resumeGalleryEvalId === fetchId) {
+          setFailed(false);
+          navigate(EVAL_ROUTES.ROOT, { replace: true, state: { loadLatest: true } });
         }
       };
       run();
-    } else if (!IS_RUNNING_LOCALLY) {
+    } else if (!IS_RUNNING_LOCALLY || loadLatest) {
       logger.debug('[Eval] Fetching eval via recent', {});
       // Fetch from server
       const run = async () => {
         const evals = await fetchRecentFileEvals();
+        if (!active) {
+          return;
+        }
         if (evals && evals.length > 0) {
           const defaultEvalId = evals[0].evalId;
           const success = await loadEvalById(defaultEvalId);
@@ -445,11 +465,17 @@ export default function Eval({ fetchId }: EvalOptions) {
     logger.debug('[Eval] Resetting comparison mode', {});
     setInComparisonMode(false);
     setComparisonEvalIds([]);
+    return () => {
+      active = false;
+    };
   }, [
     apiBaseUrl,
     clearEvalState,
     fetchId,
     loadEvalById,
+    loadLatest,
+    navigate,
+    resumeGalleryEvalId,
     setDefaultEvalId,
     setInComparisonMode,
     setComparisonEvalIds,

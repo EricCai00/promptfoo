@@ -6,6 +6,7 @@ import PageShell from './components/PageShell';
 import { EVAL_ROUTES } from './constants/routes';
 import { useTelemetry } from './hooks/useTelemetry';
 import DatasetsPage from './pages/datasets/page';
+import { useResultsViewSettingsStore } from './pages/eval/components/store';
 import EvalPage from './pages/eval/page';
 import EvalCreatorPage from './pages/eval-creator/page';
 import EvalsIndexPage from './pages/evals/page';
@@ -33,22 +34,30 @@ function TelemetryTracker() {
   return <Outlet />;
 }
 
+function HomeRedirect() {
+  const { lastViewedEvalId, resultsViewMode } = useResultsViewSettingsStore.getState();
+  if (resultsViewMode === 'gallery' && lastViewedEvalId) {
+    return (
+      <Navigate
+        to={EVAL_ROUTES.DETAIL(encodeURIComponent(lastViewedEvalId))}
+        state={{ resumeGalleryEvalId: lastViewedEvalId }}
+        replace
+      />
+    );
+  }
+  return <Navigate to={EVAL_ROUTES.ROOT} replace />;
+}
+
 export function createAppRoutes() {
+  const showLauncher = Boolean(import.meta.env.VITE_PROMPTFOO_LAUNCHER);
   return createRoutesFromElements(
     <>
-      {import.meta.env.VITE_PROMPTFOO_LAUNCHER && (
-        <Route path="/launcher" element={<LauncherPage />} />
-      )}
+      {showLauncher && <Route path="/launcher" element={<LauncherPage />} />}
       <Route path="/" element={<PageShell />}>
         <Route element={<TelemetryTracker />}>
           <Route
             index
-            element={
-              <Navigate
-                to={import.meta.env.VITE_PROMPTFOO_LAUNCHER ? '/launcher' : EVAL_ROUTES.ROOT}
-                replace
-              />
-            }
+            element={showLauncher ? <Navigate to="/launcher" replace /> : <HomeRedirect />}
           />
           {/* Recover stale links to the removed local dashboard with the latest eval. */}
           <Route path="/dashboard" element={<Navigate to={EVAL_ROUTES.ROOT} replace />} />
