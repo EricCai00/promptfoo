@@ -25,7 +25,7 @@ afterEach(() => {
 describe('saved view preferences', () => {
   it('restores per-eval filters and sort rules from storage together with global value orders', async () => {
     const store = useResultsViewSettingsStore.getState();
-    store.setGalleryColumns('5');
+    store.setGalleryColumns('8');
     store.setShowGalleryFieldNames(false);
     store.setResultFilters('first', [
       filter,
@@ -43,7 +43,7 @@ describe('saved view preferences', () => {
     localStorage.setItem('eval-settings', saved);
     await useResultsViewSettingsStore.persist.rehydrate();
     const restored = useResultsViewSettingsStore.getState();
-    expect(restored.galleryColumns).toBe('5');
+    expect(restored.galleryColumns).toBe('8');
     expect(restored.showGalleryFieldNames).toBe(false);
     expect(restored.resultFiltersByEval.first.map((value) => value.value)).toEqual(['high', '']);
     expect(restored.resultFiltersByEval.first[0].logicOperator).toBe('or');

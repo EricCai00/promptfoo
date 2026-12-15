@@ -85,20 +85,20 @@ beforeEach(() => {
 });
 afterEach(() => vi.resetAllMocks());
 describe('results gallery', () => {
-  it('applies the chosen number of columns and returns to the automatic layout', async () => {
+  it.each(['6', '7', '8'] as const)('applies %s columns and returns to Auto', async (columns) => {
     const user = userEvent.setup();
     render(<ResultsGallery table={fixture()} renderDetails={() => null} />);
     const grid = screen.getAllByTestId('gallery-card')[0].parentElement?.parentElement;
     expect(grid).toHaveClass('xl:grid-cols-3');
 
     await user.click(screen.getByRole('button', { name: 'Cards per row · Auto' }));
-    await user.click(screen.getByRole('menuitemradio', { name: '6' }));
-    expect(grid).toHaveClass('sm:grid-cols-6');
+    await user.click(screen.getByRole('menuitemradio', { name: columns }));
+    expect(grid).toHaveClass(`sm:grid-cols-${columns}`);
     expect(grid).not.toHaveClass('xl:grid-cols-3');
-    expect(useResultsViewSettingsStore.getState().galleryColumns).toBe('6');
+    expect(useResultsViewSettingsStore.getState().galleryColumns).toBe(columns);
 
-    await user.click(screen.getByRole('button', { name: 'Cards per row · 6' }));
-    expect(screen.getByRole('menuitemradio', { name: '6', checked: true })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: `Cards per row · ${columns}` }));
+    expect(screen.getByRole('menuitemradio', { name: columns, checked: true })).toBeVisible();
     await user.click(screen.getByRole('menuitemradio', { name: 'Auto' }));
     expect(grid).toHaveClass('xl:grid-cols-3');
   });
@@ -122,6 +122,32 @@ describe('results gallery', () => {
     await user.click(screen.getByRole('button', { name: 'Stop all' }));
     expect(container.querySelectorAll('iframe, video')).toHaveLength(0);
   });
+  it('plays a recording in the card and keeps the original HTML available when expanded', async () => {
+    const user = userEvent.setup();
+    const table = fixture();
+    const [htmlOutput, videoOutput] = table.body[0].outputs;
+    htmlOutput.video = videoOutput.video;
+    render(<ResultsGallery table={table} renderDetails={() => null} />);
+
+    await user.click(screen.getByRole('button', { name: 'Play all on page' }));
+    const [htmlCard, videoCard] = screen.getAllByTestId('gallery-card');
+    const recording = within(htmlCard).getByTestId('gallery-video');
+    expect(within(htmlCard).queryByTestId('gallery-live-html')).not.toBeInTheDocument();
+    expect(recording).toHaveAttribute('autoplay');
+    expect(recording).toHaveAttribute('poster', videoOutput.video?.thumbnail);
+    expect(recording).not.toHaveAttribute('controls');
+    expect(within(videoCard).getByTestId('gallery-video')).toHaveAttribute('controls');
+
+    await user.click(within(htmlCard).getByRole('button', { name: 'Expand Pelican' }));
+    expect(screen.getByTestId('gallery-expanded-html')).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(screen.getByRole('tab', { name: 'Recording' })).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    fireEvent.error(recording);
+    expect(within(htmlCard).getByTestId('gallery-live-html')).toBeInTheDocument();
+    expect(within(htmlCard).queryByTestId('gallery-video')).not.toBeInTheDocument();
+  });
+
   it('opens only the clicked result, retains rating access and closes back to still cards', async () => {
     const user = userEvent.setup();
     render(

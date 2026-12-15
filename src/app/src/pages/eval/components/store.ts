@@ -403,7 +403,7 @@ interface TableState {
   resetFilterMode: () => void;
 }
 
-type GalleryColumns = 'auto' | '1' | '2' | '3' | '4' | '5' | '6';
+type GalleryColumns = 'auto' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8';
 
 interface SettingsState {
   resultsViewMode: 'table' | 'gallery';

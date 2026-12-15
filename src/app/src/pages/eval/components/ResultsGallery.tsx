@@ -48,6 +48,8 @@ const GALLERY_COLUMN_OPTIONS = [
   { value: '4', gridClass: 'sm:grid-cols-4' },
   { value: '5', gridClass: 'sm:grid-cols-5' },
   { value: '6', gridClass: 'sm:grid-cols-6' },
+  { value: '7', gridClass: 'sm:grid-cols-7' },
+  { value: '8', gridClass: 'sm:grid-cols-8' },
 ] as const;
 
 interface GalleryEntry {
@@ -148,7 +150,10 @@ function LiveArtifact({
   expanded?: boolean;
 }) {
   const media = getMedia(output);
-  if (media.html) {
+  const [failedRecording, setFailedRecording] = useState<string>();
+  // Small, scaled frames can measure an incomplete viewport while their HTML is loading.
+  const playRecording = !expanded && media.video && media.video.src !== failedRecording;
+  if (media.html && !playRecording) {
     return (
       <GalleryHtmlFrame
         html={media.html.html}
@@ -159,7 +164,15 @@ function LiveArtifact({
     );
   }
   if (media.video) {
-    return <Recording output={output} />;
+    const { src } = media.video;
+    const compact = Boolean(media.html);
+    return (
+      <Recording
+        output={output}
+        compact={compact}
+        onError={compact ? () => setFailedRecording(src) : undefined}
+      />
+    );
   }
   if (media.image) {
     return (
@@ -173,17 +186,26 @@ function LiveArtifact({
   );
 }
 
-function Recording({ output }: { output: EvaluateTableOutput }) {
-  const video = getMedia(output).video;
+function Recording({
+  output,
+  compact = false,
+  onError,
+}: {
+  output: EvaluateTableOutput;
+  compact?: boolean;
+  onError?: () => void;
+}) {
+  const { video, thumbnail } = getMedia(output);
   return video ? (
     <video
       src={video.src}
-      poster={video.poster}
+      poster={compact ? thumbnail : video.poster}
       autoPlay
       muted
       loop
       playsInline
-      controls
+      controls={!compact}
+      onError={onError}
       className="h-full w-full object-contain"
       data-testid="gallery-video"
     />
